@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#080508">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GODLIKE">
+<meta name="description" content="GODLIKE Mobile Edition – Sturmgott-Action-Roguelite direkt im Browser.">
+<title>GODLIKE</title>
+<!-- Auftrag 039: Mobile-Shell (Ladebildschirm, Querformat-Hinweis, Safe Areas, Audiofreigabe, Vollbild,
+     Renderauflösung je Grafikprofil, Unterbrechungen). Wird von scripts/mobile/build_web.sh verwendet. -->
+<style>
+:root { --gold:#e8b35f; --ink:#efe6d6; }
+html, body { margin:0; padding:0; height:100%; background:#080508; color:var(--ink); overflow:hidden;
+	touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+	-webkit-tap-highlight-color:transparent; overscroll-behavior:none; font-family:Georgia, 'Times New Roman', serif; }
+#canvas { display:block; position:fixed; inset:0; width:100vw; height:100vh; height:100dvh; outline:none; }
+#safe { position:fixed; visibility:hidden; pointer-events:none; inset:0;
+	padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#status { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+	background:radial-gradient(ellipse at 50% 60%, #2a1610 0%, #0c0708 55%, #050304 100%); z-index:5; transition:opacity .5s; }
+#status.done { opacity:0; pointer-events:none; }
+#logo { font-size:min(13vw, 13vh, 96px); letter-spacing:.12em; color:#d9d2c8; text-shadow:0 0 18px rgba(120,190,255,.55), 0 0 2px #fff;
+	font-weight:bold; margin:0 0 .2em; }
+#sub { font-size:min(3.6vw, 3.6vh, 18px); color:#c9b8a8; letter-spacing:.25em; text-transform:uppercase; margin-bottom:6vh; }
+#bar { width:min(60vw, 520px); height:8px; border-radius:4px; background:#24181a; overflow:hidden; box-shadow:0 0 0 1px #5a3c2c; }
+#fill { height:100%; width:0%; background:linear-gradient(90deg, #6fb8ff, #e8b35f); transition:width .2s; }
+#info { margin-top:14px; font-size:14px; color:#9a8a80; min-height:1.4em; text-align:center; padding:0 16px; }
+#rotate { position:fixed; inset:0; z-index:9; display:none; flex-direction:column; align-items:center; justify-content:center;
+	background:radial-gradient(ellipse at 50% 45%, #22131a 0%, #070405 70%); text-align:center; padding:24px; }
+#rotate .phone { width:62px; height:108px; border:3px solid var(--gold); border-radius:12px; position:relative;
+	animation:turn 2.2s ease-in-out infinite; box-shadow:0 0 22px rgba(232,179,95,.35); }
+#rotate .phone::after { content:''; position:absolute; left:50%; bottom:7px; width:14px; height:3px; margin-left:-7px; background:var(--gold); border-radius:2px; }
+#rotate h2 { font-size:22px; margin:34px 0 8px; color:#ffe9b0; font-weight:normal; letter-spacing:.06em; }
+#rotate p { margin:0; color:#c9b8a8; font-size:15px; max-width:320px; line-height:1.45; }
+@keyframes turn { 0%,25% { transform:rotate(0deg); } 55%,85% { transform:rotate(-90deg); } 100% { transform:rotate(0deg); } }
+@media (orientation: portrait) and (max-width: 900px) { #rotate { display:flex; } }
+#notice { display:none; margin-top:16px; max-width:520px; padding:12px 16px; border:1px solid #9b3943; background:#3b1f26; border-radius:8px; color:#f0d8d8; font-size:14px; text-align:center; }
+@media (prefers-reduced-motion: reduce) { #rotate .phone { animation:none; transform:rotate(-90deg); } }
+</style>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+<link rel="manifest" href="index.manifest.json">
+
+<script>
+// Renderauflösung je Grafikprofil: Godot liest devicePixelRatio jedes Bild; das Spiel setzt __godlikeDPR.
+(function () {
+	const native = window.devicePixelRatio || 1;
+	window.__godlikeNativeDPR = native;
+	try {
+		Object.defineProperty(window, 'devicePixelRatio', { configurable: true,
+			get() { const w = window.__godlikeDPR; return w ? Math.min(native, w) : Math.min(native, 2); } });
+	} catch (e) { /* älterer Browser: volle Auflösung */ }
+	// Audio: alle AudioContexts merken und beim ersten Tippen freigeben (iOS/Android-Autoplay-Regeln).
+	const contexts = [];
+	const Orig = window.AudioContext || window.webkitAudioContext;
+	if (Orig) {
+		const Wrapped = function (...a) { const c = new Orig(...a); contexts.push(c); return c; };
+		Wrapped.prototype = Orig.prototype;
+		window.AudioContext = Wrapped;
+		if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+	}
+	try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+	const unlock = () => { contexts.forEach((c) => { if (c.state !== 'running') c.resume().catch(() => {}); }); };
+	['touchend', 'pointerup', 'keydown', 'click'].forEach((ev) => window.addEventListener(ev, unlock, { capture: true, passive: true }));
+	// Vollbild + Querformat auf Android beim ersten Tippen (iPhone-Safari kennt kein Vollbild für Seiten).
+	const standalone = window.matchMedia('(display-mode: fullscreen)').matches || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+	const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+	let triedFs = false;
+	const goFull = () => {
+		if (triedFs || standalone || isIOS || new URLSearchParams(location.search).get('vollbild') === '0') return;
+		triedFs = true;
+		const el = document.documentElement;
+		const req = el.requestFullscreen || el.webkitRequestFullscreen;
+		if (!req || !('ontouchstart' in window)) return;
+		Promise.resolve(req.call(el, { navigationUI: 'hide' })).then(() => {
+			if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+		}).catch(() => {});
+	};
+	window.addEventListener('touchend', goFull, { capture: true, passive: true });
+	// Safe Areas (Notch, Kameraloch, abgerundete Ecken) in CSS-Pixeln für das Spiel.
+	window.__godlikeSafe = () => {
+		const s = getComputedStyle(document.getElementById('safe'));
+		return { l: parseFloat(s.paddingLeft) || 0, r: parseFloat(s.paddingRight) || 0, t: parseFloat(s.paddingTop) || 0,
+			b: parseFloat(s.paddingBottom) || 0, h: window.innerHeight };
+	};
+	// Unterbrechungen (App-Wechsel, Anruf, Display gesperrt): das Spiel registriert __godlikeOnHide.
+	const hide = () => { if (window.__godlikeOnHide) try { window.__godlikeOnHide(); } catch (e) {} };
+	document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+	window.addEventListener('pagehide', hide);
+	window.addEventListener('blur', hide);
+	document.addEventListener('gesturestart', (e) => e.preventDefault());
+	document.addEventListener('contextmenu', (e) => e.preventDefault());
+	window.__godlikeReady = () => { const s = document.getElementById('status'); if (s) s.classList.add('done'); };
+})();
+</script>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="safe"></div>
+<noscript>GODLIKE braucht JavaScript.</noscript>
+<div id="status">
+	<div id="logo">GODLIKE</div>
+	<div id="sub">Mobile Edition</div>
+	<div id="bar"><div id="fill"></div></div>
+	<div id="info">Lädt …</div>
+	<div id="notice"></div>
+</div>
+<div id="rotate">
+	<div class="phone"></div>
+	<h2>Bitte drehe dein Smartphone</h2>
+	<p>GODLIKE wird im Querformat gespielt. Das Spiel pausiert, bis du zurückdrehst.</p>
+</div>
+<script src="index.js"></script>
+<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":39430212,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+	const fill = document.getElementById('fill');
+	const info = document.getElementById('info');
+	const notice = document.getElementById('notice');
+	const fail = (err) => {
+		console.error(err);
+		notice.style.display = 'block';
+		notice.textContent = 'Das Spiel konnte nicht starten: ' + (err && err.message ? err.message : err) +
+			'. Bitte aktuelle Chrome- oder Safari-Version verwenden und die Seite neu laden.';
+		info.textContent = '';
+	};
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length) { fail('Es fehlen Browserfunktionen: ' + missing.join(', ')); return; }
+	const mb = (b) => (b / 1048576).toFixed(1);
+	// PWA: Dateien zwischenspeichern (schnellerer Neustart, spielbar ohne Netz nach dem ersten Laden).
+	if (GODOT_CONFIG.serviceWorker && 'serviceWorker' in navigator && location.protocol === 'https:') {
+		try { engine.installServiceWorker().catch(() => {}); } catch (e) {}
+	}
+	engine.startGame({
+		onProgress: (cur, total) => {
+			if (cur > 0 && total > 0) {
+				fill.style.width = Math.min(100, cur / total * 100).toFixed(1) + '%';
+				info.textContent = `Lädt … ${mb(cur)} von ${mb(total)} MB`;
+			}
+		},
+	}).then(() => {
+		info.textContent = 'Startet …';
+		fill.style.width = '100%';
+		setTimeout(() => window.__godlikeReady(), 4000);
+	}, fail);
+})();
+</script>
+</body>
+</html>
+
